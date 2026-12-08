@@ -272,17 +272,19 @@ Quality-image:
     label:
       - hp
       - sp
-      - tw
+      - twp
       - xhp
+      - huapin
 
   1:
     label:
       - hp
       - sp
-      - tw
+      - twp
       - xhp
+      - huapin
   param:
-    - conf: 0.5
+    - conf: 0.95
       desc: 置信度
     - iou: 0.2
       desc: 重叠度
