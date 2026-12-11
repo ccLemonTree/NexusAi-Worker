@@ -73,6 +73,7 @@ def yolov5(triton_client, service_name, init_data, img, label_rules,box_info, co
     inputs[0].set_data_from_numpy(input_image)
 
     pretreatment_end = time.time()  # 时间测试
+    persondog = service_name == "yolov5_persondog"
 
     if timed("triton_ready", service_name, triton_client.is_model_ready, service_name, model_version):
         results = timed("triton_rpc", service_name, triton_client.infer, model_name=service_name,
@@ -80,8 +81,9 @@ def yolov5(triton_client, service_name, init_data, img, label_rules,box_info, co
                                       outputs=outputs,
                                       model_version=model_version,
                                       client_timeout=30000)
-        for output in OUTPUT_DATA:
-            results.as_numpy(output["name"])
+        if not persondog:
+            for output in OUTPUT_DATA:
+                results.as_numpy(output["name"])
         for obj in OUTPUT_DATA:
             output_data.append(results.as_numpy(obj["name"]))
 
@@ -94,9 +96,13 @@ def yolov5(triton_client, service_name, init_data, img, label_rules,box_info, co
         time_json["processing_time"] = postprocessing_end - postprocessing_start
         return result_to_return, time_json
 
-    # postprocess 不做置信度过滤（传 0.0），由后续的独立阈值过滤
+    post_options = {}
+    if persondog and label_thresholds:
+        threshold = min(rule["conf"] for rule in label_thresholds.values())
+        # Keep scores that could pass after BoundingBox rounds to two decimals.
+        post_options["output_conf"] = max(0.0, threshold - 0.005001)
     detected_objects = timed("postprocess", service_name, postprocess, output_data[0], img.shape[1], img.shape[0], input_shape, 0.0,
-                                          iou_thres, label_names)
+                                          iou_thres, label_names, **post_options)
     detects = list(label_rules.keys())
     for i in range(len(detected_objects)):
         box = detected_objects[i]

@@ -25,7 +25,7 @@ def preprocess(img, input_shape, letter_box=True):
     return img
 
 
-def postprocess(output, origin_w, origin_h, input_shape, conf_th=0.5, nms_threshold=0.5,label_names=[], letter_box=False):
+def postprocess(output, origin_w, origin_h, input_shape, conf_th=0.5, nms_threshold=0.5,label_names=[], letter_box=False, *, output_conf=None):
     """Postprocess TensorRT outputs.
     # Args
         output: list of detections with schema
@@ -40,6 +40,9 @@ def postprocess(output, origin_w, origin_h, input_shape, conf_th=0.5, nms_thresh
     # Here we use the first row of output in that batch_size = 1
     nc = output.shape[2] - 5
     pred = np.reshape(output[0:], (-1, nc+5))
+    if output_conf is not None:
+        # Keep all classes: higher-scoring unrequested boxes can still suppress requested ones.
+        pred = pred[pred[:, 4] >= output_conf]
     # print(pred.shape)
     # print(output)
     # Do nms
