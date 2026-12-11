@@ -8,6 +8,7 @@
 """
 """RF-DETR 检测接口。"""
 import time
+from inference.task_timing import timed
 
 import numpy as np
 import tritonclient.grpc as grpcclient
@@ -24,16 +25,16 @@ def rfdetr(triton_client, service_name, init_data, img, label_to_detect, box_inf
     model_version = model_config["model_version"]
     inputs = [grpcclient.InferInput(item["name"], item["dims"], item["data_type"].split("_")[-1]) for item in model_config["input"]]
     outputs = [grpcclient.InferRequestedOutput(item["name"]) for item in model_config["output"]]
-    inputs[0].set_data_from_numpy(preprocess(img, input_shape).astype(np.float32))
+    inputs[0].set_data_from_numpy(timed("preprocess", service_name, preprocess, img, input_shape).astype(np.float32))
     prepared = time.time()
 
-    if not triton_client.is_model_ready(service_name, model_version):
+    if not timed("triton_ready", service_name, triton_client.is_model_ready, service_name, model_version):
         time_json.update(Pretreatment=prepared - start, post_time=0, processing_time=0)
         return [], time_json
 
-    result = triton_client.infer(model_name=service_name, inputs=inputs, outputs=outputs, model_version=model_version, client_timeout=30000)
+    result = timed("triton_rpc", service_name, triton_client.infer, model_name=service_name, inputs=inputs, outputs=outputs, model_version=model_version, client_timeout=30000)
     inferred = time.time()
-    boxes = postprocess(result.as_numpy("dets"), result.as_numpy("labels"), img.shape[1], img.shape[0], model_config["label_names"])
+    boxes = timed("postprocess", service_name, postprocess, result.as_numpy("dets"), result.as_numpy("labels"), img.shape[1], img.shape[0], model_config["label_names"])
     thresholds = {
         name: float(rule.get("conf", conf_thres)) if isinstance(rule, dict) else conf_thres
         for name, rule in label_to_detect.items()

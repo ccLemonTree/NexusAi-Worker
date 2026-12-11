@@ -1,4 +1,5 @@
 import time
+from inference.task_timing import timed
 
 import cv2
 import tritonclient.grpc as grpcclient
@@ -66,15 +67,15 @@ def yolov5(triton_client, service_name, init_data, img, label_rules,box_info, co
         inputs.append(grpcclient.InferInput(input["name"], input["dims"], type_data[-1]))
     for OutputName in OUTPUT_DATA:
         outputs.append(grpcclient.InferRequestedOutput(OutputName["name"]))
-    input_image_buffer = preprocess(img, input_shape)
+    input_image_buffer = timed("preprocess", service_name, preprocess, img, input_shape)
     input_image_buffer = np.expand_dims(input_image_buffer, axis=0)
     input_image = input_image_buffer.astype(np.float32)
     inputs[0].set_data_from_numpy(input_image)
 
     pretreatment_end = time.time()  # 时间测试
 
-    if triton_client.is_model_ready(service_name, model_version):
-        results = triton_client.infer(model_name=service_name,
+    if timed("triton_ready", service_name, triton_client.is_model_ready, service_name, model_version):
+        results = timed("triton_rpc", service_name, triton_client.infer, model_name=service_name,
                                       inputs=inputs,
                                       outputs=outputs,
                                       model_version=model_version,
@@ -94,7 +95,7 @@ def yolov5(triton_client, service_name, init_data, img, label_rules,box_info, co
         return result_to_return, time_json
 
     # postprocess 不做置信度过滤（传 0.0），由后续的独立阈值过滤
-    detected_objects = postprocess(output_data[0], img.shape[1], img.shape[0], input_shape, 0.0,
+    detected_objects = timed("postprocess", service_name, postprocess, output_data[0], img.shape[1], img.shape[0], input_shape, 0.0,
                                           iou_thres, label_names)
     detects = list(label_rules.keys())
     for i in range(len(detected_objects)):

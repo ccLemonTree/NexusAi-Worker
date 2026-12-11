@@ -55,6 +55,7 @@ docker build -t nexusai-inference:local .
 | --- | --- |
 | `WORKER_AUTH_TOKEN` | Dispatcher 与 Worker 共享的请求密钥，必填 |
 | `WORKER_MAX_CONCURRENT` | 单个 Worker 最大在途推理数 |
+| `WORKER_TIMING_SECONDS` | 诊断日志采样时长（默认 0 关闭，最多 180 秒）；建议只给一个 Worker 注入 |
 | `WORKER_CAPACITY_WEIGHT_N` | 第 N 张 GPU 对应 Worker 的相对吞吐权重 |
 | `TRITON_SERVER` | 当前 Worker 对应 Triton 的 gRPC 地址 |
 | `MILVUS_CLIENT` | Milvus HTTP 地址 |
@@ -62,6 +63,16 @@ docker build -t nexusai-inference:local .
 | `EOS_ACCESS_KEY` / `EOS_SECRET_KEY` | 对象存储访问凭据 |
 
 完整变量模板见 [`.env.example`](.env.example)。
+
+诊断时可仅在目标 Worker 的 Compose 服务 `environment` 中加
+`WORKER_TIMING_SECONDS: "180"`。首个被接收的任务开启一次采样窗口，
+每 4 个任务抽 1 个，窗口结束后不再接纳样本，额外保留 30 秒追踪超时后的同步工作。
+用 `docker logs <worker> 2>&1 | grep worker_timing` 查看结构化日志。
+同一 `trace_id` 下用 `span_id` / `parent_id` 关联并行阶段，不能将并行耗时直接求和。
+`queue_ms` 是线程池提交到执行的等待，`elapsed_ms` 是阶段耗时。
+本地 JPEG 单独记录 `file_read` 和 `image_decode`；其他本地格式记录读取与解码合计。
+`model_timeout` 记录当时活跃阶段，`after_timeout` 标出超时后仍在执行的工作。
+日志不新增设备 ID、图片路径、消息体或凭据。
 
 ## 校验
 

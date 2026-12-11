@@ -1,4 +1,5 @@
 import copy
+from inference.task_timing import submit
 
 from tools.init import tritonServer
 from api.infer.Utils.result_utils import *
@@ -75,8 +76,8 @@ def analyseRun(setsLabel, imgs, camerInfo=CameraInfo(), label_rules={}, roi=None
             logicAnalysisDict[lab] = logicLabList
 
     for lab, logicList in logicAnalysisDict.items():
-        fuctureList.append(triton_executor.submit(
-            logic_run, imgs, logicList, camerInfo, lab, tritonServer, label_rules))  # 提交任务
+        fuctureList.append(submit(triton_executor, "triton_pool",
+            logic_run, imgs, logicList, camerInfo, lab, tritonServer, label_rules, name=lab))  # 提交任务
 
     # 获取逻辑标签结果
     logicResults = []
@@ -129,9 +130,9 @@ def _run_analyse_sync(camerInfo, setsLabel, label_rules):
             unlogicAnalysisList.extend(firstResultInLogic)
 
     for key, boundingboxs in logicAnalysisDict.items():
-        fuctureList.append(logic_executor.submit(
+        fuctureList.append(submit(logic_executor, "logic_pool",
             logic_run, camerInfo.imgsList, copy.deepcopy(boundingboxs),
-            camerInfo, key, tritonServer, label_rules))
+            camerInfo, key, tritonServer, label_rules, name=key))
 
     logicResults = []
     for fucture in fuctureList:

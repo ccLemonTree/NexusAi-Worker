@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from aiohttp import web
 
 from tools.logger_tools import Inference_logger as logger
+from inference.task_timing import Sampler, span
 
 ProcessHandler = Callable[[bytes], Awaitable[dict]]
 
@@ -48,6 +49,8 @@ def create_app(process_handler: ProcessHandler | None = None) -> web.Application
     if not math.isfinite(capacity_weight) or capacity_weight <= 0:
         raise ValueError("WORKER_CAPACITY_WEIGHT must be a finite positive number")
     semaphore = asyncio.Semaphore(max_concurrent)
+    timing_seconds = int(os.getenv("WORKER_TIMING_SECONDS") or "0")
+    sampler = Sampler(timing_seconds)
     worker_id = socket.gethostname()
     worker_headers = {
         "X-Worker-ID": worker_id,
@@ -90,7 +93,9 @@ def create_app(process_handler: ProcessHandler | None = None) -> web.Application
             state.drained.clear()
             logger.info(f"Inference processing task_id={task_id}")
             try:
-                result = await process_handler(raw)
+                with sampler.request(task_id):
+                    with span("worker_request"):
+                        result = await process_handler(raw)
             finally:
                 state.in_flight -= 1
                 if state.in_flight == 0:

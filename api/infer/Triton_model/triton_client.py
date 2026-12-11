@@ -2,6 +2,7 @@
 import os
 import json
 import cv2, sys, traceback
+from inference.task_timing import note, sampling, span
 from api.infer.Utils.Singletons import Singleton
 from api.infer.Utils.boundingbox import BoundingBox
 from api.infer.Triton_model.yolov5.yolov5_detector import yolov5
@@ -129,8 +130,15 @@ class triton_inference:
             with pool.borrow() as client:
                 if client is None:
                     return [], {}   # 连接池耗尽，返回空结果
-                result_to_return, time_client_json = self.model_class.get(name, "none")(
-                    client, service_name, self.init_data, img, label_to_detect, box_info=box_info)
+                with span("model", service_name):
+                    result_to_return, time_client_json = self.model_class.get(name, "none")(
+                        client, service_name, self.init_data, img, label_to_detect, box_info=box_info)
+                    if sampling() and isinstance(time_client_json, dict):
+                        note("model_breakdown", name=service_name, **{
+                            field: round(time_client_json[key] * 1000, 3)
+                            for key, field in (("Pretreatment", "pre_ms"), ("processing_time", "post_ms"))
+                            if isinstance(time_client_json.get(key), (int, float)) and time_client_json[key] >= 0
+                        })
             return result_to_return
         except Exception as e:
             print(f"Service not enabled{service_name}")

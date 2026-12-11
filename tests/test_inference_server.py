@@ -134,6 +134,24 @@ class InferenceServerTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(ValueError):
                         create_app(process_handler=_unused_handler)
 
+    async def test_sampled_request_keeps_response_and_logs_task_id(self):
+        async def process(_raw):
+            return {"id": 42}
+
+        with patch.dict(os.environ, {"WORKER_TIMING_SECONDS": "180"}):
+            app = create_app(process_handler=process)
+        async with TestClient(TestServer(app)) as client:
+            with self.assertLogs("inference", level="INFO") as logs:
+                response = await client.post(
+                    "/process",
+                    data=b"{}",
+                    headers={"Authorization": "Bearer test-token", "X-Task-ID": "topic:0:42"},
+                )
+            self.assertEqual(200, response.status)
+            self.assertEqual({"id": 42}, await response.json())
+        self.assertTrue(any('worker_timing' in line and '"task_id": "topic:0:42"' in line
+                            and '"stage": "worker_request"' in line for line in logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()

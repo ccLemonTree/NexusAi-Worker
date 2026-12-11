@@ -17,6 +17,7 @@ from tools.concurrency import get_io_executor
 from inference.message import AnalyseInputMsg, AnalyseResultMsg, LabelResult
 from tools.init import chat_infer, cfg, client
 from tools.logger_tools import Inference_logger as logger
+from inference.task_timing import bind, note, read_local_jpeg, sampling, span
 
 # I/O 密集型任务专用线程池（EOS 下载、本地文件读取），与推理线程池隔离
 io_executor = get_io_executor()
@@ -110,13 +111,15 @@ async def load_image(path: str, eos: bool) -> Optional[np.ndarray]:
         timeout = int(os.getenv("EOS_TIMEOUT", "15"))
         t0 = _time.monotonic()
         try:
-            data: bytes = await asyncio.wait_for(
-                _download_eos_async(path),
-                timeout=timeout,
-            )
+            with span("eos_download"):
+                data: bytes = await asyncio.wait_for(
+                    _download_eos_async(path),
+                    timeout=timeout,
+                )
             elapsed = _time.monotonic() - t0
             arr = np.frombuffer(data, np.uint8)
-            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            with span("image_decode"):
+                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
             if img is None:
                 raise ValueError("cv2.imdecode 返回 None，可能不是合法图片")
             logger.info(f"EOS 图片下载成功 耗时={elapsed:.3f}s  size={len(data)}B  key={path[:120]}")
@@ -139,7 +142,9 @@ async def load_image(path: str, eos: bool) -> Optional[np.ndarray]:
     else:
         t0 = _time.monotonic()
         loop = asyncio.get_event_loop()
-        img = await loop.run_in_executor(io_executor, cv2.imread, path)
+        # Only split known JPEGs on sampled requests; leave the normal reader unchanged.
+        reader = read_local_jpeg if sampling() and path.lower().endswith((".jpg", ".jpeg")) else cv2.imread
+        img = await loop.run_in_executor(io_executor, bind("local_image_pool", reader), path)
         elapsed = _time.monotonic() - t0
         if img is None:
             logger.error(f"本地图片读取失败 耗时={elapsed:.3f}s: {path}")
@@ -276,13 +281,15 @@ async def run_model_tasks(
     loop = asyncio.get_event_loop()
     model_start = _now_iso()
     t0 = _time.monotonic()  # 用于精确计时
+    note("model_submitted", label_count=len(labels))
 
     try:
         results = await asyncio.wait_for(
-            loop.run_in_executor(executor, _call_models_sync, img, labels),
+            loop.run_in_executor(executor, bind("small_model_request", _call_models_sync), img, labels),
             timeout=MODEL_TIMEOUT,
         )
     except asyncio.TimeoutError:
+        note("model_timeout")
         logger.error(f"小模型推理超时（>{MODEL_TIMEOUT}s），共 {len(labels)} 条 label")
         return (
             [{"alarmTypeId": e["alarmTypeId"], "bbox": []} for e in labels],

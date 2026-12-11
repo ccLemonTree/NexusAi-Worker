@@ -2,6 +2,7 @@ import time
 import os
 import numpy as np
 import requests
+from inference.task_timing import submit, timed
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
 
@@ -74,7 +75,7 @@ class Model(ModelClass):
                 logger.info(f"rer_conf: {rer_conf}, text1: {text1}, text2: {text2}")
 
                 start_time = time.time()
-                scores = rerank(cut_img, [text1, text2])
+                scores = timed("rerank", self.logicModelName, rerank, cut_img, [text1, text2])
                 if scores is None:
                     info.classname = self.logicModelName
                     return info
@@ -94,7 +95,7 @@ class Model(ModelClass):
             # 并发处理所有检测框（原串行改为并发）
             boundingboxs = []
             with ThreadPoolExecutor(max_workers=min(len(self.logicResult), 10)) as pool:
-                futures = {pool.submit(process_one, info): info
+                futures = {submit(pool, "crop_pool", process_one, info, name=self.logicModelName): info
                            for info in self.logicResult}
                 for future in as_completed(futures):
                     result = future.result()

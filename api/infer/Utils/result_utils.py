@@ -6,6 +6,7 @@ from api.infer.Utils.analyse_utils import *
 from concurrent.futures import as_completed
 from api.infer.Utils.boundingbox import BoundingBox
 import asyncio
+from inference.task_timing import submit, timed
 
 @analyseTime
 def Unlogic_run(img, model_dicts, triton, executor,label_rules=None, cameraInfo=None, box_info=BoundingBox):
@@ -29,8 +30,8 @@ def Unlogic_run(img, model_dicts, triton, executor,label_rules=None, cameraInfo=
             analyselabel_rules = label_rules
         else:
             analyselabel_rules = analyselabel
-        futureList.append(executor.submit(triton.run, servername, img, cameraInfo, label_to_detect=analyselabel_rules,
-                                          box_info=box_info))  # 提交任务
+        futureList.append(submit(executor, "model_pool", triton.run, servername, img, cameraInfo,
+                                 label_to_detect=analyselabel_rules, box_info=box_info, name=servername))  # 提交任务
     # 结果无续返回
     boundingList = []
     for future in as_completed(futureList):
@@ -92,7 +93,7 @@ def logic_run(imgs, logicResults, camerInfo, logicModelName, tritonServer,label_
     model_pipline = importlib.import_module("api.infer.Model_pipline.{}.{}".format(Model_type, Model_type))
     try:
         c = model_pipline.Model(imgs, logicResults, camerInfo, logicModelName, tritonServer,label_rules)
-        result, images_list = c.execute()
+        result, images_list = timed("second_stage", logicModelName, c.execute)
         # result, images_list = asyncio.run(c.execute())
     except Exception as e:
         result = {}
