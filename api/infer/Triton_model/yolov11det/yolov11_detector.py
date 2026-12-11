@@ -70,7 +70,7 @@ def yolov11det(triton_client, service_name, init_data, img, label_to_detect,box_
         outputs.append(grpcclient.InferRequestedOutput(OutputName["name"]))
     input_image_buffer = timed("preprocess", service_name, preprocess, img, input_shape)
     input_image_buffer = np.expand_dims(input_image_buffer, axis=0)
-    input_image = input_image_buffer.astype(np.float32)
+    input_image = np.ascontiguousarray(input_image_buffer, dtype=np.float32)
     inputs[0].set_data_from_numpy(input_image)
 
     pretreatment_end = time.time()  # 时间测试

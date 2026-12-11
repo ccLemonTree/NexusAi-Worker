@@ -25,7 +25,8 @@ def rfdetr(triton_client, service_name, init_data, img, label_to_detect, box_inf
     model_version = model_config["model_version"]
     inputs = [grpcclient.InferInput(item["name"], item["dims"], item["data_type"].split("_")[-1]) for item in model_config["input"]]
     outputs = [grpcclient.InferRequestedOutput(item["name"]) for item in model_config["output"]]
-    inputs[0].set_data_from_numpy(timed("preprocess", service_name, preprocess, img, input_shape).astype(np.float32))
+    tensor = timed("preprocess", service_name, preprocess, img, input_shape)
+    inputs[0].set_data_from_numpy(np.ascontiguousarray(tensor, dtype=np.float32))
     prepared = time.time()
 
     if not timed("triton_ready", service_name, triton_client.is_model_ready, service_name, model_version):
