@@ -73,6 +73,7 @@ def yolov11det(triton_client, service_name, init_data, img, label_to_detect,box_
     inputs[0].set_data_from_numpy(input_image)
 
     pretreatment_end = time.time()  # 时间测试
+    smoking = service_name == "yolov11det_smoking"
 
     if triton_client.is_model_ready(service_name, model_version):
         results = triton_client.infer(model_name=service_name,
@@ -80,8 +81,9 @@ def yolov11det(triton_client, service_name, init_data, img, label_to_detect,box_
                                       outputs=outputs,
                                       model_version=model_version,
                                       client_timeout=30000)
-        for output in OUTPUT_DATA:
-            results.as_numpy(output["name"])
+        if not smoking:
+            for output in OUTPUT_DATA:
+                results.as_numpy(output["name"])
         for obj in OUTPUT_DATA:
             output_data.append(results.as_numpy(obj["name"]))
 
@@ -96,9 +98,13 @@ def yolov11det(triton_client, service_name, init_data, img, label_to_detect,box_
 
     flag = True if len(label_to_detect) == 0 else False
 
-    # postprocess 不做置信度过滤（传 0.0），由后续的独立阈值过滤
+    post_options = {}
+    if smoking and len(label_names) == 1:
+        threshold = label_thresholds.get(label_names[0], {}).get("conf", conf_thres)
+        # 保留两位小数舍入后仍可能通过最终阈值的候选。
+        post_options["output_conf"] = max(0.0, threshold - 0.005001)
     detected_objects = postprocess(output_data[0], img.shape[1], img.shape[0], input_shape, 0.0,
-                                          iou_thres, label_names)
+                                          iou_thres, label_names, **post_options)
 
     # 过滤：每个标签使用独立的阈值
     for i in range(len(detected_objects)):

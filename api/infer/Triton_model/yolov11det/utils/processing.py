@@ -28,7 +28,8 @@ def preprocess(img, input_shape, letter_box=True):
 
 
 
-def postprocess(output, origin_w, origin_h, input_shape, conf_th=0.5, nms_threshold=0.5, label_names=None):
+def postprocess(output, origin_w, origin_h, input_shape, conf_th=0.5, nms_threshold=0.5,
+                label_names=None, *, output_conf=None):
     if label_names is None:
         label_names = []
 
@@ -39,7 +40,8 @@ def postprocess(output, origin_w, origin_h, input_shape, conf_th=0.5, nms_thresh
         pred = output
 
     # 2. 执行 NMS
-    boxes = non_max_suppression(pred, conf_thres=conf_th, iou_thres=nms_threshold)
+    boxes = non_max_suppression(pred, conf_thres=conf_th, iou_thres=nms_threshold,
+                                output_conf=output_conf)
 
     detected_objects = []
     if len(boxes) == 0:
@@ -81,7 +83,7 @@ def postprocess(output, origin_w, origin_h, input_shape, conf_th=0.5, nms_thresh
 
 
 
-def non_max_suppression(prediction, conf_thres=0.25, iou_thres=0.45):
+def non_max_suppression(prediction, conf_thres=0.25, iou_thres=0.45, *, output_conf=None):
     """
     适配 YOLO11 的 NMS 实现
     prediction shape: (num_boxes, 4 + num_classes)
@@ -122,6 +124,9 @@ def non_max_suppression(prediction, conf_thres=0.25, iou_thres=0.45):
 
         # 排序
         order = cls_confs.argsort()[::-1]
+        if output_conf is not None:
+            # 先按原规则排序，同分顺序不变；低分尾部不会抑制高分框。
+            order = order[cls_confs[order] >= output_conf]
 
         keep = []
         while order.size > 0:
