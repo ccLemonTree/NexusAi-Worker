@@ -13,6 +13,7 @@ from dataclasses import dataclass
 _current = ContextVar("worker_timing_trace", default=None)
 _parent = ContextVar("worker_timing_parent", default=None)
 _logger = logging.getLogger("inference")
+MAX_EVENTS = 32_000
 
 
 def _log(row):
@@ -40,9 +41,17 @@ class Sampler:
         self.ids = itertools.count(1)
         self.requests = 0
         self.active = {}
+        self.rows = []
+        self.dropped = 0
+
+    def _buffer(self, row):
+        if len(self.rows) < MAX_EVENTS:
+            self.rows.append(row)
+        else:
+            self.dropped += 1
 
     def _write(self, trace, event, now, **fields):
-        self.emit(dict(event=event, task_id=trace.task_id, trace_id=trace.id,
+        self._buffer(dict(event=event, task_id=trace.task_id, trace_id=trace.id,
                        at_ms=round((now - trace.started) * 1000, 3),
                        after_timeout=trace.timed_out, **fields))
 
@@ -59,9 +68,9 @@ class Sampler:
             self.deadline = now + self.seconds
             self.cutoff = self.deadline + self.tail
             loop = asyncio.get_running_loop()
-            loop.call_later(self.seconds, self.emit, {"event": "admission_stopped"})
-            loop.call_later(self.seconds + self.tail, self._stop)
-            self.emit({"event": "sampling_started", "seconds": self.seconds, "tail": self.tail})
+            loop.call_later(self.seconds + self.tail, lambda: loop.create_task(self._stop()))
+            self._buffer({"event": "sampling_started", "seconds": self.seconds, "tail": self.tail,
+                          "start_unix": time.time()})
         self.requests += 1
         if (self.requests - 1) % self.every:
             yield None
@@ -73,14 +82,21 @@ class Sampler:
         finally:
             _current.reset(token)
 
-    def _stop(self):
+    async def _stop(self):
         with self.lock:
-            now = time.monotonic()
+            now = self.cutoff = min(self.cutoff, time.monotonic())
             for sid, (trace, start, fields) in self.active.items():
                 self._write(trace, "still_running", now, span_id=sid,
                             elapsed_ms=round((now - start) * 1000, 3), **fields)
             self.active.clear()
-            self.emit({"event": "sampling_stopped"})
+            rows, self.rows = self.rows, []
+        await asyncio.to_thread(self._flush, rows)
+
+    def _flush(self, rows):
+        for row in rows:
+            self.emit(row)
+        self.emit({"event": "admission_stopped"})
+        self.emit({"event": "sampling_stopped", "dropped": self.dropped})
 
 
 def note(event, **fields):
@@ -107,36 +123,41 @@ def sampling():
 
 
 @contextmanager
-def span(stage, name=None, *, queued_at=None):
+def span(stage, name=None, *, queued_at=None, thread_cpu=True):
     trace = _current.get()
     if trace is None:
         yield
         return
     sampler = trace.sampler
-    now = time.monotonic()
-    if now >= sampler.cutoff:
-        yield
-        return
     fields = dict(stage=stage, name=name, parent_id=_parent.get())
     with sampler.lock:
-        sid = next(sampler.ids)
-        sampler.active[sid] = (trace, now, fields)
-        queue = {} if queued_at is None else {"queue_ms": round((now - queued_at) * 1000, 3)}
-        sampler._write(trace, "start", now, span_id=sid, **queue, **fields)
+        now = time.monotonic()
+        sid = None
+        if now < sampler.cutoff:
+            sid = next(sampler.ids)
+            sampler.active[sid] = (trace, now, fields)
+            queue = {} if queued_at is None else {"queue_ms": round((now - queued_at) * 1000, 3)}
+            sampler._write(trace, "start", now, span_id=sid, **queue, **fields)
+    if sid is None:
+        yield
+        return
     token = _parent.set(sid)
     outcome = "ok"
+    now = time.monotonic()
+    cpu = time.thread_time_ns() if thread_cpu else None
     try:
         yield
     except BaseException:
         outcome = "error"
         raise
     finally:
+        now_end = time.monotonic()
+        cpu_fields = {} if cpu is None else {"thread_cpu_ms": round((time.thread_time_ns() - cpu) / 1e6, 3)}
         _parent.reset(token)
         with sampler.lock:
-            now_end = time.monotonic()
             if sampler.active.pop(sid, None) is not None and now_end < sampler.cutoff:
                 sampler._write(trace, "end", now_end, span_id=sid, outcome=outcome,
-                               elapsed_ms=round((now_end - now) * 1000, 3), **fields)
+                               elapsed_ms=round((now_end - now) * 1000, 3), **cpu_fields, **fields)
 
 
 def bind(stage, fn, *, name=None):

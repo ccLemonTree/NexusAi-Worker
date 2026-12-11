@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
 
+from inference.task_timing import Sampler
+
 handler_module = types.ModuleType("inference.handler")
 
 
@@ -138,19 +140,22 @@ class InferenceServerTest(unittest.IsolatedAsyncioTestCase):
         async def process(_raw):
             return {"id": 42}
 
-        with patch.dict(os.environ, {"WORKER_TIMING_SECONDS": "180"}):
+        rows = []
+        sampler = Sampler(180, emit=rows.append)
+        with patch.dict(create_app.__globals__, {"Sampler": lambda _seconds: sampler}):
             app = create_app(process_handler=process)
         async with TestClient(TestServer(app)) as client:
-            with self.assertLogs("inference", level="INFO") as logs:
-                response = await client.post(
-                    "/process",
-                    data=b"{}",
-                    headers={"Authorization": "Bearer test-token", "X-Task-ID": "topic:0:42"},
-                )
+            response = await client.post(
+                "/process",
+                data=b"{}",
+                headers={"Authorization": "Bearer test-token", "X-Task-ID": "topic:0:42"},
+            )
+            self.assertEqual([], rows)
+            await sampler._stop()
             self.assertEqual(200, response.status)
             self.assertEqual({"id": 42}, await response.json())
-        self.assertTrue(any('worker_timing' in line and '"task_id": "topic:0:42"' in line
-                            and '"stage": "worker_request"' in line for line in logs.output))
+        self.assertTrue(any(row.get("task_id") == "topic:0:42"
+                            and row.get("stage") == "worker_request" for row in rows))
 
 
 if __name__ == "__main__":

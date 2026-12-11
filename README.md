@@ -70,6 +70,9 @@ docker build -t nexusai-inference:local .
 用 `docker logs <worker> 2>&1 | grep worker_timing` 查看结构化日志。
 同一 `trace_id` 下用 `span_id` / `parent_id` 关联并行阶段，不能将并行耗时直接求和。
 `queue_ms` 是线程池提交到执行的等待，`elapsed_ms` 是阶段耗时。
+诊断事件在窗口结束后异步输出，`sampling_started.start_unix` 是实际采样起点，
+不是写日志的时间。同步阶段的 `thread_cpu_ms` 只计当前线程 CPU，不含原生子线程或
+服务端 CPU；跨 `await` 的阶段只记墙钟。若 `sampling_stopped.dropped` 非零，表示事件缓冲已满。
 本地 JPEG 单独记录 `file_read` 和 `image_decode`；其他本地格式记录读取与解码合计。
 `model_timeout` 记录当时活跃阶段，`after_timeout` 标出超时后仍在执行的工作。
 日志不新增设备 ID、图片路径、消息体或凭据。

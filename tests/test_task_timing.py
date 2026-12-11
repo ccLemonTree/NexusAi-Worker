@@ -5,6 +5,30 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 class TaskTimingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_log_sink_runs_after_sampling_and_reports_thread_cpu(self):
+        import time
+        from inference.task_timing import Sampler, span
+
+        rows = []
+
+        def slow_emit(row):
+            time.sleep(0.005)
+            rows.append(row)
+
+        sampler = Sampler(180, every=1, emit=slow_emit)
+        with sampler.request("topic:1:2"):
+            with span("decode"):
+                time.sleep(0.02)
+            with span("async_request", thread_cpu=False):
+                await asyncio.sleep(0)
+        self.assertEqual([], rows)
+        await sampler._stop()
+        ends = {r["stage"]: r for r in rows if r["event"] == "end"}
+        self.assertGreaterEqual(ends["decode"]["elapsed_ms"], 15)
+        self.assertLess(ends["decode"]["thread_cpu_ms"], ends["decode"]["elapsed_ms"])
+        self.assertNotIn("thread_cpu_ms", ends["async_request"])
+        self.assertEqual("sampling_stopped", rows[-1]["event"])
+
     def new_sampler(self, seconds=180, tail=30):
         from inference.task_timing import Sampler
 
@@ -60,6 +84,7 @@ class TaskTimingTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 gate.set()
                 release.set()
+        await sampler._stop()
         rows = [e for e in self.events if e.get("task_id") == "topic:1:3"]
         self.assertEqual(1, len({e["trace_id"] for e in rows}))
         queued = next(e for e in rows if e.get("stage") == "logic_pool" and e["event"] == "start")
@@ -99,6 +124,7 @@ class TaskTimingTest(unittest.IsolatedAsyncioTestCase):
             sampler = self.new_sampler()
             with sampler.request("model_analyse:2:10"):
                 actual = read_local_jpeg(path)
+            await sampler._stop()
             np.testing.assert_array_equal(expected, actual)
             ends = [e["stage"] for e in self.events if e["event"] == "end"]
             self.assertEqual(["file_read", "image_decode"], ends)

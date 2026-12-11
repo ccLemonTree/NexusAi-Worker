@@ -111,7 +111,7 @@ async def load_image(path: str, eos: bool) -> Optional[np.ndarray]:
         timeout = int(os.getenv("EOS_TIMEOUT", "15"))
         t0 = _time.monotonic()
         try:
-            with span("eos_download"):
+            with span("eos_download", thread_cpu=False):
                 data: bytes = await asyncio.wait_for(
                     _download_eos_async(path),
                     timeout=timeout,

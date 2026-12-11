@@ -94,7 +94,7 @@ def create_app(process_handler: ProcessHandler | None = None) -> web.Application
             logger.info(f"Inference processing task_id={task_id}")
             try:
                 with sampler.request(task_id):
-                    with span("worker_request"):
+                    with span("worker_request", thread_cpu=False):
                         result = await process_handler(raw)
             finally:
                 state.in_flight -= 1
